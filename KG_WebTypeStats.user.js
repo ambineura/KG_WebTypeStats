@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KG_WebTypeStats
 // @namespace    KG_WebTypeStats
-// @version      0.77
+// @version      0.78
 // @description  Записывает все нажатия клавиш в процессе геймплея для дальнейшего статистического анализа. Работает только с полем ввода набираемого в заезде текста.
 // @author       un4given (111001)
 // @license      GNU GPLv3
@@ -133,6 +133,9 @@ const CHART_WIDTH = 760;
 const CHART_HEIGHT = 280;
 
 const SPEEDCHART_Y_SCALE = 'static'; //could be either 'static' or 'dynamic';
+
+const DELAYS_MAX_Y = 300;
+const MIN_DELAY_CHART_LIMIT = 20;
 
 const HISTOGRAM_BIN_SIZE = 20;
 const HISTOGRAM_MAX_X = 400;
@@ -734,7 +737,7 @@ let __files = []; // same, but for opened\pasted files
         };
     }
 
-    function collectDelayStats(annotatedData, range=null) {
+    function collectDelayStats(annotatedData, range=null, delayLimit=999999) {
         const correct = annotatedData.filter(p => (p.mark === 'correct'));
 
         const idxStart = range?.idxStart || 0;
@@ -746,7 +749,7 @@ let __files = []; // same, but for opened\pasted files
         if (!isPartial) {
             //need to collect totalTime also
             for (const { delay } of annotatedData) {
-                totalTime += delay;
+                totalTime += Math.min(delayLimit, delay);
             }
         }
 
@@ -754,7 +757,7 @@ let __files = []; // same, but for opened\pasted files
         for (let i = idxStart; i <= idxEnd; i++ ) {
             const { delay } = correct[i];
             if (delay) {
-                delays.push(delay);
+                delays.push(Math.min(delayLimit, delay));
             }
         }
 
@@ -939,6 +942,41 @@ let __files = []; // same, but for opened\pasted files
         }
 
         return result;
+    }
+
+    function collectSpaceDelaysStats(annotatedData) {
+        const sdBefore=[];
+        const sdAfter=[];
+        let isPrevSpace = false;
+        for (const { key, mark, delay } of annotatedData) {
+            if (mark !== 'correct') continue;
+
+            if (isPrevSpace) {
+                isPrevSpace = false;
+                sdAfter.push(delay);
+            }
+
+            if (key === ' ') {
+                sdBefore.push(delay);
+                isPrevSpace = true;
+            }
+        }
+
+        const sdBeforeTotal = sdBefore.reduce((sum, i) => sum+i, 0);
+        const sdAfterTotal = sdAfter.reduce((sum, i) => sum+i, 0);
+        const sdTotal = sdBeforeTotal+sdAfterTotal;
+
+        const sdBeforeAvg = sdBeforeTotal / sdBefore.length;
+        const sdAfterAvg = sdAfterTotal / sdAfter.length;
+        return {
+            sdTotal,
+            sdBeforeTotal,
+            sdAfterTotal,
+            sdBeforeAvg,
+            sdAfterAvg,
+            sdBefore,
+            sdAfter
+        }
     }
 
     // --- DRAGGABLE MODAL WINDOW FUNCTIONS --- //
@@ -2244,6 +2282,8 @@ ${menuHTML}
         const rawData = fullWTS.data;
         annotatedData = annotateKeypresses(rawData);
 
+//console.log(collectSpaceDelaysStats(annotatedData));
+
         // fill #wts-statsX elements:
         renderSpeedStats(collectSpeedStats(annotatedData));
         renderDelayStats(collectDelayStats(annotatedData));
@@ -2440,7 +2480,7 @@ ${menuHTML}
 
                             let mouseup = e => {
                                 document.removeEventListener('mousemove', mousemove);
-                                document.removeEventListener('mousemove', mouseup);
+                                document.removeEventListener('mouseup', mouseup);
                             };
 
                             document.addEventListener('mousemove', mousemove);
@@ -2644,6 +2684,7 @@ ${menuHTML}
     function getDelaysChartOpts() {
         const css = getComputedStyle(document.documentElement);
         const fastDelayColor = css.getPropertyValue('--fast-delay-color');
+        const errorColor = css.getPropertyValue('--error-color');
 
         return {
             width: CHART_WIDTH,
@@ -2667,12 +2708,21 @@ ${menuHTML}
                     }
                 },
                 y: {
-                    range: [0, 300],
+                    range: [0, DELAYS_MAX_Y],
                 },
             },
 
             series: [
                 {},
+                {
+                    //space key delays
+                    fill: '#eeeeee',
+                    points: {
+                        show: true,
+                        size: 5,
+                        fill: '#ff00ff66',
+                    }
+                },
                 {
                     //label: "delays",
                     stroke: '#33000066',
@@ -2684,7 +2734,18 @@ ${menuHTML}
                         size: 8,
                         fill: fastDelayColor,
                     },
-                }
+                },
+                {
+                    show: false
+                },
+                {
+                    //errors or corrections
+                    points: {
+                        show: true,
+                        size: 8,
+                        fill: errorColor+'cc',
+                    }
+                },
             ],
 
             axes: [
@@ -2692,7 +2753,8 @@ ${menuHTML}
                     font: '12px Tahoma',
                     stroke: '#888888',
                     scale: 'x',
-                    incrs: [1, 2, 3, 5, 10, 15, 20, 40, 60, 100, 200, 400, 500],
+                    space: 35,
+                    incrs: [1, 2, 3, 5, 10, 20, 40, 60, 100, 200, 400, 500],
                     values: (u, ticks) => ticks.map(v => `${v}`), //disable default formatting
                     grid: {
                         width: 1,
@@ -2702,14 +2764,32 @@ ${menuHTML}
                     },
                 },
                 {
+                    side: 3,
                     font: '12px Tahoma',
                     stroke: '#330000cc',
                     scale: 'y',
                     values: (u, ticks) => ticks.map(v => `${v} мс`), //disable default formatting
-                    splits: () => [0, FAST_DELAY_THRESHOLD, 50, 100, 150, 200, 250, 300],
+                    splits: () => [0, FAST_DELAY_THRESHOLD, 50, 100, 150, 200, 300],
                     grid: {
                         width: 1,
+                        stroke: '#33000011',
+                    },
+                    ticks: {
+                        width: 1,
                         stroke: '#33000022',
+                    },
+                },
+                {
+                    side: 1,
+                    size: 84,
+                    font: '12px Tahoma',
+                    stroke: '#330000cc',
+                    scale: 'y',
+                    values: (u, ticks) => ticks.map(v => `${(v)? __toFixed0(60000/v) + ' зн/м' : '∞'}`), //disable default formatting
+                    splits: () => [0, FAST_DELAY_THRESHOLD, 50, 100, 150, 200, 300],
+                    grid: {
+                        width: 1,
+                        stroke: '#33000011',
                     },
                     ticks: {
                         width: 1,
@@ -2753,11 +2833,39 @@ ${menuHTML}
 
                             let mouseup = e => {
                                 document.removeEventListener('mousemove', mousemove);
-                                document.removeEventListener('mousemove', mouseup);
+                                document.removeEventListener('mouseup', mouseup);
                             };
 
                             document.addEventListener('mousemove', mousemove);
                             document.addEventListener('mouseup', mouseup);
+                        });
+
+                        // set y axis event listener (for both left and right y axes)
+                        [axisEls[1], axisEls[2]].forEach(el => {
+                            el.addEventListener('mousedown', e => {
+                                const rect = u.over.getBoundingClientRect();
+                                const top = e.clientY - rect.top;
+                                const newLimit = Math.max(MIN_DELAY_CHART_LIMIT, u.posToVal(top, 'y'));
+                                renderDelayStats(collectDelayStats(annotatedData, null, newLimit));
+                                u.setData(getDelaysChartData(annotatedData, newLimit), true);
+
+                                let mousemove = e => {
+                                    const top = e.clientY - rect.top;
+                                    let newLimit = Math.max(MIN_DELAY_CHART_LIMIT, u.posToVal(top, 'y'));
+                                    renderDelayStats(collectDelayStats(annotatedData, null, newLimit));
+                                    u.setData(getDelaysChartData(annotatedData, newLimit), true);
+                                };
+
+                                let mouseup = e => {
+                                    renderDelayStats(collectDelayStats(annotatedData));
+                                    u.setData(getDelaysChartData(annotatedData), true);
+                                    document.removeEventListener('mousemove', mousemove);
+                                    document.removeEventListener('mouseup', mouseup);
+                                };
+
+                                document.addEventListener('mousemove', mousemove);
+                                document.addEventListener('mouseup', mouseup);
+                            });
                         });
                     },
                 ],
@@ -2785,9 +2893,9 @@ ${menuHTML}
                             const idx = u.posToIdx(x);
 
                             if (idx > 0 && idx < u.data[0].length) {
-                                const prevKey = `&nbsp;${u.data[3][idx-1] == ' ' ? '&nbsp;' : u.data[3][idx-1]}&nbsp;`;
-                                const nextKey = `&nbsp;${u.data[3][idx] == ' ' ? '&nbsp;' : u.data[3][idx]}&nbsp;`;
-                                const delay = +(u.data[1][idx].toFixed(0));
+                                const prevKey = `&nbsp;${u.data[4][idx-1] == ' ' ? '&nbsp;' : u.data[4][idx-1]}&nbsp;`;
+                                const nextKey = `&nbsp;${u.data[4][idx] == ' ' ? '&nbsp;' : u.data[4][idx]}&nbsp;`;
+                                const delay = +(u.data[2][idx].toFixed(0));
                                 ttMagGlass.innerHTML =`
                                      <div style="display: flex; align-items: center;">
                                         <span class="wts-tt-prev-key">${prevKey}</span>
@@ -2853,30 +2961,42 @@ ${menuHTML}
 
     }
 
-    function getDelaysChartData(annotatedData) {
+    function getDelaysChartData(annotatedData, delayLimit=999999) {
         const xVals = [];
         const yVals = [];
+        const spaceVals = [];
         const fast = [];
         const cVals = [];
+        const errMark = [];
+        let wasError = false;
+        let wasSpace = false;
 
         let i=0;
         for (const obj of annotatedData) {
-            const { key, delay, mark } = obj;
+            let { key, delay, mark } = obj;
+            delay = Math.min(delay, delayLimit);
 
             if (mark === 'correct') {
                 xVals.push(i);
-                yVals.push((i)?delay:null);
+                yVals.push(i? delay : null);
                 fast.push(i && (delay < FAST_DELAY_THRESHOLD)? delay:null);
                 cVals.push(key);
+                errMark.push(wasError? DELAYS_MAX_Y : null);
+                spaceVals.push((key === ' ' || wasSpace)? delay : null);
                 i++;
+                wasSpace = (key === ' ');
             }
+
+            wasError = (mark === 'error' || mark === 'correction');
         }
 
         return [
             xVals,
+            spaceVals,
             yVals,
             fast,
-            cVals
+            cVals,
+            errMark,
         ];
     }
 
