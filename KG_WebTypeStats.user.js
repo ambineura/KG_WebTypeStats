@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         KG_WebTypeStats
 // @namespace    KG_WebTypeStats
-// @version      0.78
+// @version      0.79
 // @description  Записывает все нажатия клавиш в процессе геймплея для дальнейшего статистического анализа. Работает только с полем ввода набираемого в заезде текста.
 // @author       un4given (111001)
 // @license      GNU GPLv3
@@ -54,7 +54,7 @@ const TOAST_ARCHIVE_DELETED = 'Архив статистики удалён!';
 
 const MENU_OPENFILE_HINT = "Открыть файл с WTS-кой (можно несколько) или архив целиком.\nЕсли кликать с Shift'ом, то открываемые файлы будут добавляться к загруженным ранее.";
 const MENU_SAVEFILE_HINT = 'Сохранить текущую WTS-ку в файл.';
-const MENU_SAVECOLLECTION_HINT = 'Сохранить всю коллекцию WTS-ок из архива или из загруженных файлов.';
+const MENU_SAVECOLLECTION_HINT = 'Сохранить всю коллекцию WTS-ок из архива или загруженных файлов.';
 const MENU_EXPORTWORDSTATS_HINT = "Экспортировать статистику скорости набора слов в .CSV-формате.\nКлик с Shift'ом − группировать одинаковые слова и усреднять cpm.\nКлик с Ctrl'ом − не экспортировать слова с ошибками.";
 const MENU_PUBLISHBLOG_HINT = "Опубликовать текущую WTS-ку в бортжурналe.\nЕсли кликать с Shift'ом, то запись будет публичной, иначе − скрытой.\nКлик с Alt'ом − опубликовать в формате JSON.";
 const MENU_DELETEARCHIVE_HINT = "Удалить весь архив статистики заездов";
@@ -136,6 +136,7 @@ const SPEEDCHART_Y_SCALE = 'static'; //could be either 'static' or 'dynamic';
 
 const DELAYS_MAX_Y = 300;
 const MIN_DELAY_CHART_LIMIT = 20;
+const MIN_DELAY_CHART_POINT_GAP_FOR_TEXTOVER = 25;
 
 const HISTOGRAM_BIN_SIZE = 20;
 const HISTOGRAM_MAX_X = 400;
@@ -2016,17 +2017,20 @@ ${menuHTML}
                 contentHTML = `
 <div id="wts-frames">
   <div class="wts-frame active">
+    <div class="wts-frame-title">Динамика скорости набора</div>
 	<div id="wts-stats0" class="wts-stats"></div>
 	<div id="wts-chart0" class="wts-chart"></div>
 	<div id="wts-text-controls"><div><input type="checkbox" id="hide-fast"><label for="hide-fast" title="помечать нажатия с паузой < ${FAST_DELAY_THRESHOLD} мс">быстрые нажатия</label><input type="checkbox" id="hide-err"><label for="hide-err" title="показывать ошибочно набранные символы">опечатки</label><input type="checkbox" id="hide-corr"><label for="hide-corr" title="показывать нажатия служебных клавиш">доп. клавиши</label></div></div>
 	<div id="wts-text0" class='wts-text'></div>
   </div>
   <div class="wts-frame">
+    <div class="wts-frame-title">Кардиограмма пауз между нажатиями</div>
 	<div id="wts-stats1" class="wts-stats"></div>
 	<div id="wts-chart1" class="wts-chart"></div>
 	<div id="wts-text1" class='wts-text'></div>
   </div>
   <div class="wts-frame">
+    <div class="wts-frame-title">Распределение пауз между нажатиями</div>
 	<div id="wts-stats2" class="wts-stats"></div>
 	<div id="wts-chart2" class="wts-chart"></div>
 	<div id="wts-text2" class='wts-text'></div>
@@ -2715,6 +2719,32 @@ ${menuHTML}
             series: [
                 {},
                 {
+                    gaps: (u, seriesIdx, idx0, idx1, nullGaps) => {
+                        const xData = u.data[0];
+                        const yData = u.data[seriesIdx];
+
+                        let pairCnt = 0;
+
+                        for (let i=0; i<=idx1; i++) {
+                            if (yData[i] === null) {
+                                pairCnt = 0;
+                                continue;
+                            }
+
+                            pairCnt++;
+
+                            if (pairCnt == 2 && i+1 <= idx1 && yData[i+1] !== null) {
+                                if (i+1 >= idx0) {
+                                    const x0Px = Math.round(u.valToPos(xData[i],   'x', true));
+                                    const x1Px = Math.round(u.valToPos(xData[i+1], 'x', true));
+                                    nullGaps.push([x0Px, x1Px]);
+                                }
+                                pairCnt = 0;
+                            }
+                        }
+
+                        return nullGaps.sort((a, b) => a[0] - b[0]);
+                    },
                     //space key delays
                     fill: '#eeeeee',
                     points: {
@@ -2954,6 +2984,58 @@ ${menuHTML}
                             if (i == idxStart - 2) spans[i].classList.add('wts-track-start');
                             if (i > 1 && i == idxEnd + 1) spans[i].classList.add('wts-track-end');
                         }
+                    }
+                ],
+
+                draw: [
+                    (u) => {
+                        const ctx = u.ctx;
+                        const xData = u.data[0];
+                        const yData = u.data[2];
+
+                        // Текущий видимый диапазон индексов (учитывает зум и панорамирование)
+                        const [idx0, idx1] = u.series[1].idxs;
+                        if (idx0 == null || idx1 == null) return;
+
+                        // 1. Проверка масштаба (можно также проверять: (u.scales.x.max - u.scales.x.min) <= 5)
+                        const pxPerStep = u.valToPos(xData[1], 'x', false) - u.valToPos(xData[0], 'x', false);
+                        if (pxPerStep < MIN_DELAY_CHART_POINT_GAP_FOR_TEXTOVER) return;
+
+                        ctx.save();
+                        ctx.font = "14px Tahoma";
+                        ctx.fillStyle = "#880000";
+                        ctx.strokeStyle = '#ffffff';
+                        ctx.lineWidth = 4 * devicePixelRatio;
+                        ctx.lineJoin = 'round';
+                        ctx.miterLimit = 2;
+                        ctx.textAlign = "center";
+                        ctx.textBaseline = "middle";
+
+                        // 2. Проходим только по видимым точкам
+                        for (let i = idx0; i < idx1; i++) {
+                            const y0 = yData[i];
+                            const y1 = yData[i + 1];
+                            const letter = u.data[4][i];
+
+                            // Пропускаем интервалы без буквы
+                            if (!letter) continue;
+
+                            // Получаем координаты соседних точек в device-пикселях (третий аргумент = true)
+                            const x0Px = u.valToPos(xData[i],     'x', true);
+                            const x1Px = u.valToPos(xData[i + 1], 'x', true);
+                            const y0Px = u.valToPos(y0,           'y', true);
+                            const y1Px = u.valToPos(y1,           'y', true);
+
+                            // Середина отрезка между двумя точками (или верхний край графика, если точка за пределами)
+                            const midX = (x0Px + x1Px) / 2;
+                            let midY = (y0Px + y1Px) / 2;
+                            if (midY < 24) midY = 24;
+
+                            ctx.strokeText(letter, midX, midY);
+                            ctx.fillText(letter, midX, midY);
+                        }
+
+                        ctx.restore();
                     }
                 ]
             }
@@ -3608,7 +3690,7 @@ const FileImport = {
     }
 
     #${MODAL_ID} .wts-content {
-        padding: 15px;
+        padding: 0 15px 15px 15px;
         overflow-y: auto;
     }
 
@@ -3654,6 +3736,13 @@ const FileImport = {
         display: block;
         opacity: 1;
         pointer-events: auto;
+    }
+
+    #${MODAL_ID} .wts-frame-title {
+        color: #880000;
+        text-align: center;
+        font-size: 16px;
+        padding: 5px 0px 10px 0px;
     }
 
     #${MODAL_ID} .wts-stats {
