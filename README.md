@@ -1,4 +1,4 @@
-![](https://i.postimg.cc/SRy6tgyX/screen1.png)
+![](https://i.postimg.cc/9rpD6KNM/00-wts-main-window.png)
 
 ## [[установить юзерскрипт]](../../raw/main/KG_WebTypeStats.user.js) [[сказать «спасибо»]](https://klavogonki.ru/u/#/111001/)
 
@@ -132,4 +132,7 @@
 
 ## [[установить юзерскрипт]](../../raw/main/KG_WebTypeStats.user.js) [[сказать «спасибо»]](https://klavogonki.ru/u/#/111001/)
 
-![](https://i.postimg.cc/tJ230FTB/screen2.png) ![](https://i.postimg.cc/cH77mpNy/screen3.png)
+![](https://i.postimg.cc/gnDxCQBx/01-wts-cardiogram.png)
+![](https://i.postimg.cc/BXgjrkwX/02-wts-cardiogram-scaled.png)
+![](https://i.postimg.cc/6y08kg1T/03-wts-histogram.png)
+![](https://i.postimg.cc/qzLNPSZq/04-wts-histogram-hover.png)
