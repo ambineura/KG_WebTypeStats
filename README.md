@@ -132,7 +132,7 @@
 
 ## [[установить юзерскрипт]](../../raw/main/KG_WebTypeStats.user.js) [[сказать «спасибо»]](https://klavogonki.ru/u/#/111001/)
 
-![](https://i.postimg.cc/qzLNPSZq/04-wts-histogram-hover.png)
+![](https://i.postimg.cc/8z8L6VRm/01-wts-cardiogram.png)
 ![](https://i.postimg.cc/0yg7wqYd/02-wts-cardiogram-scaled.png)
 ![](https://i.postimg.cc/9Q3y7jdP/03-wts-histogram.png)
 ![](https://i.postimg.cc/K8XtMyPP/04-wts-histogram-hover.png)
